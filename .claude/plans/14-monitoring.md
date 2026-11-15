@@ -12,8 +12,8 @@ postponed: 2026-11-15
 
 > **Postponed (2026-11-15, user decision):** monitoring moves to the end of the
 > DevOps phases. The finished build (plan steps 1–7, CI green) is commit
-> `7013ef7`; commit "14: Postpone monitoring" reverted it from `main`.
-> To resume: `git revert <that revert commit>`, then continue at plan step 8.
+> `7013ef7`; commit `f4b047d` reverted it from `main`.
+> To resume: `git revert f4b047d`, then continue at plan step 8.
 > Nothing was installed on the server. The next feature step is 15.
 
 ## Approach

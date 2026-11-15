@@ -14,7 +14,7 @@ track progress, manage members and collaborate. It has two goals, in this order:
 
 1. Build it with a clean, spec-driven, approval-gated workflow.
 2. Later, use it as a hands-on DevOps learning project (Docker, CI/CD,
-   monitoring, Kubernetes).
+   Kubernetes, and monitoring last).
 
 **Why the order matters:** the DevOps phases need a real, working, well-tested
 app to deploy. So the app stays simple and conventional now, and nothing
@@ -113,7 +113,10 @@ commits only when the user asks.
 ### Token-efficient execution
 Optimise for correctness, learning value and progress per token. The aim is
 to keep moving toward the DevOps stages (Docker → PostgreSQL → CI/CD →
-deployment → monitoring/Grafana → Kubernetes), not to add process ceremony.
+deployment → Kubernetes → monitoring/Grafana), not to add process ceremony.
+Monitoring was built as step 14 and then postponed to the end (2026-11-15,
+user decision): the finished work is commit `7013ef7`, reverted by
+`f4b047d`; spec and plan 14 hold the resume note (`git revert f4b047d`).
 - **Specs stay concise:**
   - goal and context;
   - user-visible behaviour;
