@@ -5,9 +5,16 @@ spec: .claude/specs/14-monitoring.md
 status: approved
 created: 2026-11-09
 approved: 2026-11-09
+postponed: 2026-11-15
 ---
 
 # Plan 14 — Monitoring with Grafana
+
+> **Postponed (2026-11-15, user decision):** monitoring moves to the end of the
+> DevOps phases. The finished build (plan steps 1–7, CI green) is commit
+> `7013ef7`; commit "14: Postpone monitoring" reverted it from `main`.
+> To resume: `git revert <that revert commit>`, then continue at plan step 8.
+> Nothing was installed on the server. The next feature step is 15.
 
 ## Approach
 A separate Compose project, **`pms-monitoring`**, next to the app's `pms`
@@ -130,7 +137,7 @@ None (the app is unchanged).
   - start the stack on Docker Desktop if host networking is available;
     otherwise CI is the check;
   - the Django suite, drift and `check` (expected unchanged).
-- [ ] 7. **Commit and push** (only when the user asks); CI green, including
+- [x] 7. **Commit and push** (only when the user asks); CI green, including
   the new job.
 - [ ] 8. **Server rollout** (user-run, short batches):
   1. **Inventory before:** `ss -ltn` (ports 3010/3110/9095/12346 free) and
@@ -280,8 +287,10 @@ job, local configuration checks and the user-run server checks.
   (200) and Prometheus still has 17 probe samples from the last hour.
 - Local clean-up: `down -v` on the two local projects only; no `pms*`
   containers left.
-- **Pending (needs a push and the user):** step 7 (CI green, including the
-  new job), steps 8–9 (server rollout and checks).
+- **CI (step 7, 2026-11-11):** commit `7013ef7`, run 43014562613 green:
+  SQLite, PostgreSQL, Production image, Monitoring stack and Publish all
+  succeeded; image `pms-web:7013ef7` published.
+- **Pending (needs the user):** steps 8–9 (server rollout and checks).
 
 ## Review log
 _(filled in by /review)_

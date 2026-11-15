@@ -4,9 +4,12 @@ slug: monitoring
 status: approved
 created: 2026-11-09
 approved: 2026-11-09
+postponed: 2026-11-15
 ---
 
 # 14 — Monitoring with Grafana
+
+> **Postponed (2026-11-15):** done last; see plan 14's note.
 
 ## Goal
 The operator can open private Grafana dashboards that show whether the
