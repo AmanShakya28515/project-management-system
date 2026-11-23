@@ -1,0 +1,97 @@
+# The Django app (Compose: the web service), from the CI-published image.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  type: ClusterIP        # reached with kubectl port-forward, localhost only
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    app: web    # first setup applies everything except app=web
+spec:
+  # No replicas field: it defaults to 1, and re-applying this file then
+  # never undoes "kubectl scale" (which would scale down mid-update).
+  selector:
+    matchLabels:
+      app: web
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0   # a new pod is ready before an old one goes
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001      # the image's user (step 11)
+        runAsGroup: 10001
+      # Compose: depends_on db service_healthy.
+      initContainers:
+        - name: wait-for-db
+          image: postgres:17.11-trixie
+          # -U: UID 10001 has no user entry here, so pg_isready needs a name.
+          command: ["sh", "-c", "until pg_isready -h \"$DJANGO_DB_HOST\" -p \"$DJANGO_DB_PORT\" -U \"$DJANGO_DB_USER\"; do echo waiting for db; sleep 2; done"]
+          envFrom:
+            - configMapRef: {name: pms-config}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+      containers:
+        - name: web
+          # Tag set by kustomization.yaml (an exact CI revision, never latest).
+          image: ghcr.io/amanshakya28515/pms-web
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef: {name: pms-config}
+            - secretRef: {name: pms-secrets}
+          # On removal, keep serving for 5 s while the Service stops sending
+          # traffic here; only then does Gunicorn get SIGTERM. Without it a
+          # rolling update can reset a request that is already on its way.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          # Host header: the kubelet would otherwise send the pod IP, which
+          # ALLOWED_HOSTS rejects with 400, so the pod would never be ready.
+          readinessProbe:
+            httpGet:
+              path: /accounts/login/
+              port: 8000
+              httpHeaders:
+                - {name: Host, value: localhost}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /accounts/login/
+              port: 8000
+              httpHeaders:
+                - {name: Host, value: localhost}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 512Mi}   # the server's caps

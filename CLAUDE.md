@@ -222,7 +222,8 @@ area changes.
 - Kubernetes manifests, or Docker or CI changes beyond the approved development
   setup (step 08), CI workflow (step 10), production image/local rehearsal
   (step 11), the private server deployment (step 12) and the production-image
-  CI job with GHCR publishing (step 13), e.g. extra services, further CI
+  CI job with GHCR publishing (step 13) and the local Kubernetes manifests
+  in `k8s/` (step 15), e.g. extra services, further CI
   jobs or registries, automatic deployment (CD), HTTPS/Nginx or public
   exposure. Further infrastructure changes need their own step.
 - MySQL, Redis, Celery, or any message broker or cache server (PostgreSQL
@@ -335,6 +336,45 @@ plus the reasoning behind any structural choice.*
   prune`, or any command not scoped to project `pms`. Docker was installed
   for this step (`docker.io` + `docker-compose-v2`, after a snapshot); it
   coexists with UFW because published ports are loopback-only.
+
+### Kubernetes (step 15)
+- **A local learning cluster only:** Docker Desktop's `docker-desktop`
+  context, namespace `pms`. It shares the cluster with the user's other
+  projects (`brandflow`, `emailwarmup`), so every command names
+  `--context docker-desktop` and is scoped to `-n pms`. The VPS, the
+  Dockerfiles, the Compose files and CI are untouched; the VPS keeps
+  running Compose.
+- **Plain manifests plus `kubectl`'s built-in Kustomize** (no Helm, no
+  Ingress), so every object maps to a Compose idea (README table).
+  `k8s/namespace.yaml` is applied on its own; `k8s/app/` holds the
+  ConfigMap, `db` (ClusterIP Service + StatefulSet with a 1 Gi PVC) and
+  `web` (ClusterIP Service + Deployment); `k8s/migrate/` holds the Job.
+  The namespace is kept outside `k8s/app` so `delete -k k8s/app` never
+  deletes the database volume. Only `delete namespace pms` deletes data.
+- **Same image as the server:** the CI-published
+  `ghcr.io/amanshakya28515/pms-web:<revision>`, pulled without
+  credentials. The tag is set in **both** kustomizations, which must match.
+  Updates migrate first: delete the old Job, apply `k8s/migrate`, wait,
+  then apply `k8s/app`. First setup applies `k8s/app -l app!=web` before
+  migrating, so the app never serves an empty schema.
+- **Secrets:** `pms-secrets` (secret key, DB password) is created by hand
+  from the git-ignored `.env.k8s.local`; non-secret values are in
+  ConfigMap `pms-config`. Production settings apply unchanged.
+- **Patterns that the next cluster step should keep:**
+  - the probes send `Host: localhost` (otherwise `ALLOWED_HOSTS` gives 400
+    and pods never become ready);
+  - `wait-for-db` passes `-U`, because UID 10001 has no user name in the
+    postgres image;
+  - the Deployment has **no `replicas:`**, so re-applying never undoes
+    `kubectl scale` in the middle of an update;
+  - `maxUnavailable: 0` plus `preStop: sleep 5` gives zero failed requests
+    during rolling updates (measured 335/335).
+  - `port-forward` (127.0.0.1:8020) reaches one pod only, so scaling and
+    updates are tested with an in-cluster request loop through the Service
+    (README).
+- **`.dockerignore` deliberately not changed** (user, step 15: no Docker
+  file changes), so images built since step 15 also contain the `k8s/`
+  YAML files. They hold no secrets.
 
 ### PostgreSQL (step 09)
 - **`db` service:** `postgres:17.11-trixie`. The major version fixes the
@@ -800,6 +840,18 @@ plus the reasoning behind any structural choice.*
   both containers without waiting for the `db` health check, so the first
   requests can fail for a few seconds. It recovers by itself.
 
+- **Kubernetes hardening and edges (step 15, accepted):**
+  - **S-6:** pods keep the default service-account token, no
+    `seccompProfile: RuntimeDefault`, and a writable root filesystem.
+    Harden (and add an `emptyDir` `/tmp` for Gunicorn) before any
+    non-local cluster.
+  - **Q-87:** the migrate Job has no `activeDeadlineSeconds`; if the
+    database never comes up it waits until deleted.
+  - **Q-88:** regenerating `.env.k8s.local` and recreating `pms-secrets`
+    changes the DB password, but PostgreSQL keeps its first one (initdb
+    runs once). Change it with `ALTER USER` first, or delete the
+    namespace (data loss).
+
 - **The admin add-user form still uses `__iexact` (step 09 Q-77,
   accepted):** Django's `UserAdmin` checks usernames with `UPPER()` on
   PostgreSQL, which is only *stricter* than the `LOWER()` rule (it refuses
@@ -883,6 +935,15 @@ plus the reasoning behind any structural choice.*
   still updated by hand). Every `main` commit gets a finished run (Q-80),
   and a broken production recipe turns CI red (Q-82, shown with a demo
   branch). No new tests (415 in total).
+- **14 — Monitoring:** built (Grafana, Prometheus, Loki, Alloy; CI green)
+  and then postponed to the end of the DevOps phases by the user; the work
+  is in `7013ef7`, reverted by `f4b047d`.
+- **15 — Kubernetes (local cluster):** the CI-published image and
+  PostgreSQL run on Docker Desktop's Kubernetes in namespace `pms` from
+  plain manifests in `k8s/`, with explicit migrations, persistent data,
+  localhost-only access, and self-healing, scaling, zero-failure rolling
+  updates and rollback demonstrated. Docker, Compose, CI and the VPS
+  unchanged. No new tests (415 in total).
 
 ---
 

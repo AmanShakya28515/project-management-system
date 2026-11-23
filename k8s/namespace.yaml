@@ -1,0 +1,8 @@
+# Step 15: the namespace for the local Kubernetes learning setup.
+# Applied once, on its own, and NOT part of k8s/app: deleting the app
+# (kubectl delete -k k8s/app) must never delete the database volume.
+# Deleting this namespace deletes everything in it, data included.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pms

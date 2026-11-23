@@ -1,0 +1,17 @@
+# Step 15: the app on the local docker-desktop cluster.
+#   kubectl --context docker-desktop apply -k k8s/app
+# First setup, so migrations run before the app serves:
+#   kubectl --context docker-desktop apply -k k8s/app -l app!=web
+#   (then k8s/migrate, then the full apply above)
+# The revision below is the one CI published to GHCR. Keep it equal to the
+# tag in k8s/migrate/kustomization.yaml (migrate first, then the app).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: pms
+resources:
+  - config.yaml
+  - db.yaml
+  - web.yaml
+images:
+  - name: ghcr.io/amanshakya28515/pms-web
+    newTag: a575a93

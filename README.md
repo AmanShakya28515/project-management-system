@@ -552,3 +552,204 @@ the Python image (`python:3.12.16-slim-trixie`) and the PostgreSQL image
 - **Continuous delivery vs deployment:** CI now *delivers* a ready,
   tested image; a person still decides when to *deploy* it (`dc pull`,
   `migrate`, `up -d web`). Automatic deployment would be its own step.
+
+## Kubernetes (step 15)
+
+A **local learning cluster** on your PC: Docker Desktop's built-in
+Kubernetes runs the app and PostgreSQL from the same CI-published image the
+server uses. Nothing here touches the VPS, the Dockerfiles or the Compose
+files. Everything lives in its own namespace, `pms`, next to any other
+projects on the same cluster.
+
+The manifests are in `k8s/`:
+
+| Path | What it is |
+|---|---|
+| `k8s/namespace.yaml` | the `pms` namespace (applied once, on its own) |
+| `k8s/app/` | config, database (`db`) and app (`web`); the image tag is in `kustomization.yaml` |
+| `k8s/migrate/` | the migrate Job, with the same image tag |
+
+Every command below names the cluster with `--context docker-desktop`, so
+it can never reach another cluster. In PowerShell, set a shortcut first:
+
+```powershell
+function k { kubectl --context docker-desktop -n pms @args }
+```
+
+### Turning the cluster on
+Docker Desktop → Settings → Kubernetes → **Enable Kubernetes** → Apply.
+Check it:
+
+```powershell
+kubectl --context docker-desktop get nodes
+```
+
+Expect one node, `Ready`.
+
+### First-time setup
+1. **Namespace:** `kubectl --context docker-desktop apply -f k8s/namespace.yaml`
+2. **Secrets:** they're generated on your PC into the git-ignored file
+   `.env.k8s.local`, then stored in the cluster. Nothing is printed.
+
+   ```powershell
+   .\.venv\Scripts\python.exe -c "import secrets;open('.env.k8s.local','w',newline='\n').write(f'DJANGO_SECRET_KEY={secrets.token_urlsafe(48)}\nDJANGO_DB_PASSWORD={secrets.token_hex(24)}\n')"
+   k create secret generic pms-secrets --from-env-file=.env.k8s.local
+   ```
+
+3. **Database first:** this applies everything except the app.
+
+   ```powershell
+   kubectl --context docker-desktop apply -k k8s/app -l 'app!=web'
+   k rollout status statefulset/db
+   ```
+
+4. **Migrate:**
+
+   ```powershell
+   kubectl --context docker-desktop apply -k k8s/migrate
+   k wait --for=condition=complete job/migrate --timeout=300s
+   k logs job/migrate
+   ```
+
+5. **The app:**
+
+   ```powershell
+   kubectl --context docker-desktop apply -k k8s/app
+   k rollout status deploy/web
+   ```
+
+### Opening the app
+`port-forward` listens on your PC's `127.0.0.1` only. Keep the window open,
+and press `Ctrl+C` to stop it:
+
+```powershell
+k port-forward svc/web 8020:8000
+```
+
+Then browse to <http://localhost:8020/>. Port 8020 keeps it apart from dev
+(8000) and the rehearsal (8001). A port-forward goes to **one** pod, so use
+the request loop below when you test scaling or updates.
+
+### Everyday commands
+
+| Task | Command |
+|---|---|
+| What's running | `k get pods,svc` |
+| Logs | `k logs deploy/web` (`-f` to follow), `k logs db-0` |
+| Details and events | `k describe pod <name>` |
+| A shell in the app | `kubectl --context docker-desktop -n pms exec -it deploy/web -- bash` |
+| Database shell | `kubectl --context docker-desktop -n pms exec -it db-0 -- psql -U pms -d pms` |
+| Running image | `k get deploy web -o jsonpath='{.spec.template.spec.containers[0].image}'` |
+| Repo vs cluster | `kubectl --context docker-desktop diff -k k8s/app` |
+
+### Walk-through: self-healing, scaling, updates
+**Request loop.** This throwaway pod (deleted when it ends) asks the app
+for the login page twice a second for 2 minutes, through the Service, which
+spreads requests over all the ready pods. At the end it prints the counts.
+
+```powershell
+$loop = @'
+import time, urllib.request as u, collections as c
+n = c.Counter(); end = time.time() + 120
+while time.time() < end:
+    try:
+        r = u.urlopen(u.Request('http://web:8000/accounts/login/', headers={'Host': 'localhost'}), timeout=3)
+        n[r.status] += 1
+    except Exception as x:
+        n[type(x).__name__] += 1
+    time.sleep(0.5)
+print(dict(n))
+'@
+kubectl --context docker-desktop -n pms run probe --rm -i --restart=Never --image=ghcr.io/amanshakya28515/pms-web:a575a93 --command -- python -c $loop
+```
+
+(Commands with ` -- ` call `kubectl` directly: PowerShell drops a bare
+`--` when it's passed to a function such as `k`.)
+
+Run it in a second window while you try these:
+
+1. **Self-healing:** `k delete pod -l app=web`. A new pod replaces it within
+   seconds. A pod that stops answering is restarted by its liveness probe.
+2. **Scaling:** `k scale deploy/web --replicas=2`, then delete one pod. The
+   loop shows only `200`. Scale back with `--replicas=1`.
+3. **Rolling update:** with 2 copies, change `newTag` in
+   `k8s/app/kustomization.yaml` to another published revision, then run
+   `kubectl --context docker-desktop apply -k k8s/app`. Pods are replaced
+   one at a time; a new one must be ready before an old one goes.
+4. **History and rollback:** `k rollout history deploy/web`, then
+   `k rollout undo deploy/web`. Rollback changes only the cluster, so put
+   the old tag back in the file afterwards; `diff` (above) shows any gap.
+
+Measured in step 15: 90 of 90 requests OK while a pod was deleted, and 335
+of 335 OK across an update and a rollback.
+
+### Updating to a new revision
+Use only a CI-green `main` revision, so its image is published.
+
+1. Set the same `newTag` in **both** `k8s/migrate/kustomization.yaml` and
+   `k8s/app/kustomization.yaml`.
+2. Migrate first:
+
+   ```powershell
+   k delete job migrate --ignore-not-found
+   kubectl --context docker-desktop apply -k k8s/migrate
+   k wait --for=condition=complete job/migrate --timeout=300s
+   ```
+
+   A Job can't be re-applied with a new image, so the old one is deleted
+   first. A failed migration shows as `Failed` in `k get jobs`, and the app
+   isn't touched.
+3. Update the app: `kubectl --context docker-desktop apply -k k8s/app`.
+
+### Removing
+- **Remove the app, keep the data:** `kubectl --context docker-desktop delete -k k8s/app`.
+  The database volume (`postgres-data-db-0`), the Secret and the namespace
+  stay. Apply `k8s/app` again, and the data is back.
+- **Delete everything, including the data:** `kubectl --context docker-desktop delete namespace pms`.
+  This can't be undone, and there are no backups of this local test data.
+- **Stop the whole cluster:** turn Kubernetes off in Docker Desktop.
+
+None of these touch Docker Compose projects, their volumes, or other
+namespaces.
+
+## Kubernetes concepts in plain language
+
+- **Cluster and node:** a cluster is one or more machines run as one; each
+  machine is a node. Docker Desktop gives a one-node cluster.
+- **Pod:** the smallest thing Kubernetes runs: one or more containers that
+  live and die together. Pods are disposable and get new names and IPs.
+- **Deployment:** "keep N identical pods of this image running". It
+  replaces dead pods (self-healing), scales them and rolls out new versions.
+- **StatefulSet:** like a Deployment, but for things with data. Pods get
+  stable names (`db-0`) and each keeps its own volume.
+- **Service:** a stable name and address (`db`, `web`) in front of
+  changing pods, which also spreads requests over them. `ClusterIP` means
+  it's reachable only inside the cluster.
+- **PersistentVolumeClaim (PVC):** a request for storage that outlives
+  pods. It's Kubernetes' named volume.
+- **ConfigMap and Secret:** settings handed to pods. A Secret is for
+  passwords and keys. It's only base64-encoded, not encrypted, so keep the
+  cluster private.
+- **Probes:** *readiness* means "send me traffic only when I answer";
+  *liveness* means "restart me if I stop answering".
+- **Init container:** runs to completion before the main container starts.
+  Here it waits for the database.
+- **Job:** runs a task once until it succeeds or fails (the migrations).
+- **Namespace:** a folder that groups and separates objects (`pms`).
+- **Requests and limits:** what a container is guaranteed, and the most it
+  may use.
+- **Declarative:** the files describe the wanted state; `kubectl apply`
+  makes the cluster match it.
+
+| Compose (server) | Kubernetes (step 15) |
+|---|---|
+| `web` service, `restart: unless-stopped` | Deployment `web` |
+| `db` service + `postgres-data` volume | StatefulSet `db` + PVC `postgres-data-db-0` |
+| service name `db` on the project network | Service `db` |
+| `/etc/pms/production.env` | Secret `pms-secrets` + ConfigMap `pms-config` |
+| `depends_on: service_healthy` | init container `wait-for-db` |
+| `healthcheck` | readiness and liveness probes |
+| `dc run --rm web python manage.py migrate` | Job `migrate` |
+| `127.0.0.1:8010:8000` + SSH tunnel | `kubectl port-forward` on `127.0.0.1:8020` |
+| `mem_limit` / `cpus` | `resources.limits` |
+| project `-p pms` | namespace `pms` |

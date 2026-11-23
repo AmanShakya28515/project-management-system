@@ -1,0 +1,15 @@
+# Non-secret settings (Compose: the environment: block).
+# The secret values (DJANGO_SECRET_KEY, DJANGO_DB_PASSWORD) are in the
+# Secret pms-secrets, created by hand from .env.k8s.local (see README);
+# they are never written in this repository.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pms-config
+data:
+  DJANGO_DEBUG: "0"
+  DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+  DJANGO_DB_HOST: "db"        # the db Service's DNS name, as in Compose
+  DJANGO_DB_PORT: "5432"
+  DJANGO_DB_NAME: "pms"
+  DJANGO_DB_USER: "pms"

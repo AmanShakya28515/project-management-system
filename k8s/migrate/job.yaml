@@ -1,0 +1,44 @@
+# Runs migrations once and stops. The web pods never migrate on start.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  backoffLimit: 0          # a failure shows once, clearly
+  template:
+    metadata:
+      labels:
+        app: migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      initContainers:
+        - name: wait-for-db
+          image: postgres:17.11-trixie
+          # -U: UID 10001 has no user entry here, so pg_isready needs a name.
+          command: ["sh", "-c", "until pg_isready -h \"$DJANGO_DB_HOST\" -p \"$DJANGO_DB_PORT\" -U \"$DJANGO_DB_USER\"; do echo waiting for db; sleep 2; done"]
+          envFrom:
+            - configMapRef: {name: pms-config}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+      containers:
+        - name: migrate
+          image: ghcr.io/amanshakya28515/pms-web
+          imagePullPolicy: IfNotPresent
+          command: ["python", "manage.py", "migrate", "--noinput"]
+          envFrom:
+            - configMapRef: {name: pms-config}
+            - secretRef: {name: pms-secrets}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 512Mi}

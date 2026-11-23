@@ -1,0 +1,13 @@
+# Step 15: explicit migrations (Compose: dc run --rm web migrate).
+# A Job can't be re-applied with a new image, so delete the old one first:
+#   kubectl --context docker-desktop -n pms delete job migrate --ignore-not-found
+#   kubectl --context docker-desktop apply -k k8s/migrate
+# Keep newTag equal to k8s/app/kustomization.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: pms
+resources:
+  - job.yaml
+images:
+  - name: ghcr.io/amanshakya28515/pms-web
+    newTag: a575a93
